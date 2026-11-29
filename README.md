@@ -21,6 +21,8 @@ M&F Panel is a serverless proxy management application designed to run on **Clou
 
 The application is implemented in a single `worker.js` file and uses **Cloudflare Workers KV** for persistent storage.
 
+The repository also includes an optional **Telegram deployer bot** (`bot.js`). A user sends their own Cloudflare API token to the bot, and the bot deploys a ready-to-use panel on that user's Cloudflare account and replies with the panel URL and login credentials. See [Quick Deploy with the Telegram Bot](#quick-deploy-with-the-telegram-bot).
+
 ## Features
 
 ### User Management
@@ -67,6 +69,9 @@ Each user receives a subscription URL that can:
 - Optional global fallback proxy IP.
 - Cached user, endpoint, and usage data to reduce repeated KV reads.
 - Responsive web interfaces.
+- Login brute-force protection (8 failed attempts per 5 minutes triggers a temporary lock) and per-user connection throttling.
+- `noindex` headers on the cover, login, and panel pages.
+- Optional Telegram deployer bot for one-message automatic deployment.
 
 ## Requirements
 
@@ -78,7 +83,111 @@ Each user receives a subscription URL that can:
 
 The Worker uses Cloudflare-specific APIs, including `cloudflare:sockets`, `WebSocketPair`, and the Workers runtime. It is not a standard Node.js application and cannot be run directly with `node worker.js`.
 
-## Installation & Deployment
+## Quick Deploy with the Telegram Bot
+
+Instead of configuring Cloudflare manually, you can run the included deployer bot. Users talk to the bot in Telegram, send a Cloudflare API token, and receive a working panel.
+
+### Repository Files
+
+```text
+M-F-PANEL/
+├── worker.js      # The panel (Cloudflare Worker)
+├── bot.js         # Telegram deployer bot (Node.js, zero dependencies)
+├── package.json
+└── README.md
+```
+
+`bot.js` must stay in the same folder as `worker.js`, because it uploads that file to Cloudflare.
+
+### What the Bot Does
+
+When a user sends a valid token, the bot automatically:
+
+1. Finds the Cloudflare Account ID (or asks the user for it if it cannot be detected).
+2. Creates a KV namespace (or reuses an existing one with the same title).
+3. Uploads `worker.js` as a new Worker named `mf-panel-xxxxx` and binds the KV namespace as `DB` (the binding name is detected from the code).
+4. Sets `ADMIN_USER` (`admin`), a random `ADMIN_PASS` (stored as a secret), and a random `SECRET_PATH`.
+5. Enables the `workers.dev` subdomain.
+6. Sends the user the panel URL, username, and password.
+
+The user's Cloudflare token is deleted from the chat immediately after it is received and is never stored by the bot.
+
+### Bot Requirements
+
+- Node.js **18 or newer** (no `npm install` needed, there are no dependencies).
+- A Telegram bot token from [@BotFather](https://t.me/BotFather).
+- A server that can reach `api.telegram.org` and `api.cloudflare.com`.
+
+### Running the Bot
+
+Linux / macOS:
+
+```bash
+export BOT_TOKEN="YOUR_TELEGRAM_BOT_TOKEN"
+npm start
+```
+
+Windows (CMD):
+
+```cmd
+set BOT_TOKEN=YOUR_TELEGRAM_BOT_TOKEN
+npm start
+```
+
+Windows (PowerShell):
+
+```powershell
+$env:BOT_TOKEN="YOUR_TELEGRAM_BOT_TOKEN"
+npm start
+```
+
+When `Bot started.` is printed, the bot is running. To keep it running on a server:
+
+```bash
+npm i -g pm2
+BOT_TOKEN="YOUR_TELEGRAM_BOT_TOKEN" pm2 start bot.js --name mf-deployer
+pm2 save && pm2 startup
+```
+
+### Bot Environment Variables
+
+| Variable | Required | Description |
+|---|---:|---|
+| `BOT_TOKEN` | Yes | Telegram bot token from BotFather. |
+| `KV_TITLE` | No | KV namespace title. Defaults to `cf-config-panel-kv`. |
+| `KV_BINDING` | No | Force the KV binding name. If empty, it is detected from `worker.js` (normally `DB`). |
+| `PROXYIP` | No | If set, passed to every deployed Worker as the global fallback proxy IP. |
+
+### Bot Commands
+
+| Command | Description |
+|---|---|
+| `/start` | Welcome message. |
+| `/deploy` | Start the deployment flow. |
+| `/cancel` | Cancel the current flow. |
+
+### User Guide (what your users do)
+
+1. Open the bot in Telegram and send `/deploy`.
+2. Create a Cloudflare API token:
+   - Open `dash.cloudflare.com`.
+   - Go to **My Profile → API Tokens → Create Token**.
+   - Choose the **Edit Cloudflare Workers** template, then **Continue → Create Token**.
+3. Copy the token and send it to the bot.
+4. Wait for the four progress messages. The bot then replies with the panel URL, username, and password.
+5. Save the credentials, delete the bot's message, and delete the API token from the Cloudflare dashboard.
+
+### Bot Notes & Limitations
+
+- Conversation state is kept in memory. If the bot restarts during a deployment, the user must send `/deploy` again.
+- Each `/deploy` creates a **new** Worker with a new random name and new credentials. Updating or deleting previous Workers is not implemented.
+- The credentials are delivered through a Telegram message. Ask users to save and delete it.
+- If the account has several Cloudflare accounts, the bot uses the first one returned by the API.
+- Make sure your use of Cloudflare Workers complies with Cloudflare's terms of service and the laws that apply to you.
+
+## Manual Installation & Deployment
+
+The steps below describe the manual setup. If you used the Telegram bot, these steps were already completed for you.
 
 ### 1. Create a KV Namespace
 
@@ -286,6 +395,8 @@ The Worker stores data in KV using these key patterns:
 ## Security Considerations
 
 - Use a strong, unique `ADMIN_PASS`.
+- If you operate the deployer bot, never commit `BOT_TOKEN` to the repository; pass it as an environment variable.
+- Delete Cloudflare API tokens after use; the deployer bot only needs them during deployment.
 - Keep the `DB` KV namespace private to this Worker.
 - Do not publish administrator credentials or subscription UUIDs.
 - Use HTTPS for panel access and client connections.
@@ -317,6 +428,8 @@ No license is specified in the source file. Add a license before distributing or
 این پروژه امکان مدیریت کاربران، ساخت لینک‌های اتصال و اشتراک، کنترل حجم مصرفی، تعیین تاریخ انقضا، مدیریت Endpointها و تهیه نسخه پشتیبان را فراهم می‌کند.
 
 هسته برنامه در فایل `worker.js` قرار دارد و برای ذخیره‌سازی اطلاعات از **Cloudflare Workers KV** استفاده می‌کند.
+
+در این مخزن یک **ربات تلگرام دیپلویر** (`bot.js`) هم وجود دارد. کاربر توکن Cloudflare خودش را به ربات می‌دهد و ربات روی حساب کلودفلر او یک پنل آماده می‌سازد و آدرس پنل، نام کاربری و رمز عبور را برایش می‌فرستد. بخش [راه‌اندازی سریع با ربات تلگرام](#راه‌اندازی-سریع-با-ربات-تلگرام) را ببینید.
 
 ## امکانات
 
@@ -376,6 +489,9 @@ No license is specified in the source file. Add a license before distributing or
 - پشتیبانی از Proxy IP جایگزین سراسری.
 - استفاده از Cache برای کاهش درخواست‌های تکراری به KV.
 - رابط کاربری واکنش‌گرا.
+- محافظت در برابر حدس رمز (۸ تلاش ناموفق در ۵ دقیقه باعث قفل موقت می‌شود) و محدودیت تعداد اتصال برای هر کاربر.
+- هدر `noindex` روی صفحه کاور، ورود و پنل.
+- ربات تلگرام اختیاری برای دیپلوی خودکار.
 
 ## پیش‌نیازها
 
@@ -389,7 +505,111 @@ No license is specified in the source file. Add a license before distributing or
 
 این پروژه از APIهای اختصاصی Cloudflare مانند `cloudflare:sockets`، `WebSocketPair` و قابلیت‌های Runtime مربوط به Workers استفاده می‌کند؛ بنابراین یک برنامه معمولی Node.js نیست و با دستور `node worker.js` اجرا نمی‌شود.
 
-## نصب و راه‌اندازی
+## راه‌اندازی سریع با ربات تلگرام
+
+به‌جای تنظیم دستی کلودفلر، می‌توانید ربات دیپلویر موجود در مخزن را اجرا کنید. کاربران در تلگرام با ربات صحبت می‌کنند، توکن Cloudflare را می‌فرستند و یک پنل آماده تحویل می‌گیرند.
+
+### فایل‌های مخزن
+
+```text
+M-F-PANEL/
+├── worker.js      # پنل (Cloudflare Worker)
+├── bot.js         # ربات دیپلویر تلگرام (Node.js، بدون وابستگی)
+├── package.json
+└── README.md
+```
+
+فایل `bot.js` باید کنار `worker.js` باشد؛ چون ربات همین فایل را روی کلودفلر آپلود می‌کند.
+
+### ربات چه کارهایی انجام می‌دهد؟
+
+وقتی کاربر یک توکن معتبر بفرستد، ربات به‌صورت خودکار:
+
+1. Account ID را پیدا می‌کند (اگر پیدا نشد از کاربر می‌پرسد).
+2. یک KV Namespace می‌سازد (یا اگر با همین نام موجود باشد از آن استفاده می‌کند).
+3. فایل `worker.js` را با نام `mf-panel-xxxxx` به‌صورت Worker جدید آپلود می‌کند و KV را با نام `DB` به آن متصل می‌کند (نام Binding از روی کد تشخیص داده می‌شود).
+4. مقدار `ADMIN_USER` (برابر `admin`)، یک `ADMIN_PASS` تصادفی (به‌صورت Secret) و یک `SECRET_PATH` تصادفی را تنظیم می‌کند.
+5. ساب‌دامین `workers.dev` را فعال می‌کند.
+6. آدرس پنل، نام کاربری و رمز عبور را برای کاربر می‌فرستد.
+
+پیام حاوی توکن کلودفلر بلافاصله بعد از دریافت پاک می‌شود و ربات آن را ذخیره نمی‌کند.
+
+### پیش‌نیازهای ربات
+
+- Node.js نسخه **۱۸ یا بالاتر** (نیازی به `npm install` نیست؛ هیچ وابستگی‌ای وجود ندارد).
+- توکن ربات تلگرام از [@BotFather](https://t.me/BotFather).
+- سروری که به `api.telegram.org` و `api.cloudflare.com` دسترسی داشته باشد.
+
+### اجرای ربات
+
+لینوکس / مک:
+
+```bash
+export BOT_TOKEN="توکن_ربات_تلگرام"
+npm start
+```
+
+ویندوز (CMD):
+
+```cmd
+set BOT_TOKEN=توکن_ربات_تلگرام
+npm start
+```
+
+ویندوز (PowerShell):
+
+```powershell
+$env:BOT_TOKEN="توکن_ربات_تلگرام"
+npm start
+```
+
+با نمایش `Bot started.` ربات فعال شده است. برای اجرای دائمی روی سرور:
+
+```bash
+npm i -g pm2
+BOT_TOKEN="توکن_ربات_تلگرام" pm2 start bot.js --name mf-deployer
+pm2 save && pm2 startup
+```
+
+### متغیرهای محیطی ربات
+
+| متغیر | ضروری | توضیحات |
+|---|---:|---|
+| `BOT_TOKEN` | بله | توکن ربات تلگرام از BotFather |
+| `KV_TITLE` | خیر | نام KV Namespace؛ پیش‌فرض `cf-config-panel-kv` |
+| `KV_BINDING` | خیر | تعیین دستی نام Binding؛ اگر خالی باشد از روی `worker.js` تشخیص داده می‌شود (معمولاً `DB`) |
+| `PROXYIP` | خیر | در صورت تنظیم، به‌عنوان Proxy IP سراسری به همه Workerهای ساخته‌شده داده می‌شود |
+
+### دستورات ربات
+
+| دستور | عملکرد |
+|---|---|
+| `/start` | پیام خوش‌آمدگویی |
+| `/deploy` | شروع فرایند دیپلوی |
+| `/cancel` | لغو فرایند جاری |
+
+### راهنمای کاربر (کاری که کاربران انجام می‌دهند)
+
+1. ربات را در تلگرام باز کنید و `/deploy` را بفرستید.
+2. یک توکن Cloudflare بسازید:
+   - وارد `dash.cloudflare.com` شوید.
+   - مسیر **My Profile ← API Tokens ← Create Token** را بروید.
+   - قالب **Edit Cloudflare Workers** را انتخاب کنید، سپس **Continue ← Create Token**.
+3. توکن را کپی کنید و برای ربات بفرستید.
+4. منتظر چهار پیام پیشرفت بمانید. در پایان ربات آدرس پنل، نام کاربری و رمز عبور را می‌فرستد.
+5. اطلاعات را ذخیره کنید، پیام ربات را پاک کنید و توکن را از داشبورد کلودفلر حذف کنید.
+
+### نکات و محدودیت‌های ربات
+
+- وضعیت گفتگو در حافظه نگهداری می‌شود. اگر ربات وسط دیپلوی ری‌استارت شود، کاربر باید دوباره `/deploy` بزند.
+- هر `/deploy` یک Worker **جدید** با نام و اطلاعات ورود تازه می‌سازد. به‌روزرسانی یا حذف Workerهای قبلی پیاده‌سازی نشده است.
+- اطلاعات ورود از طریق پیام تلگرام تحویل داده می‌شود؛ از کاربران بخواهید آن را ذخیره و سپس پاک کنند.
+- اگر چند حساب کلودفلر وجود داشته باشد، ربات اولین حسابی را که API برمی‌گرداند استفاده می‌کند.
+- مطمئن شوید استفاده شما از Cloudflare Workers با شرایط استفاده کلودفلر و قوانین کشور شما سازگار است.
+
+## نصب و راه‌اندازی دستی
+
+مراحل زیر راه‌اندازی دستی را توضیح می‌دهد. اگر از ربات تلگرام استفاده کرده‌اید، این مراحل قبلاً به‌صورت خودکار انجام شده است.
 
 ### مرحله ۱: ساخت KV Namespace
 
@@ -598,6 +818,8 @@ https://YOUR-WORKER-DOMAIN/[SECRET_PATH]/sub/USER_UUID
 ## نکات امنیتی
 
 - از رمز عبور قوی و اختصاصی برای مدیر استفاده کنید.
+- اگر ربات دیپلویر را اجرا می‌کنید، `BOT_TOKEN` را هرگز داخل مخزن کامیت نکنید و فقط از طریق متغیر محیطی بدهید.
+- توکن‌های Cloudflare را بعد از استفاده حذف کنید؛ ربات فقط هنگام دیپلوی به آن نیاز دارد.
 - Namespace مربوط به KV را فقط به Worker موردنیاز متصل کنید.
 - اطلاعات ورود مدیر و UUID اشتراک‌ها را عمومی نکنید.
 - برای ورود به پنل و اتصال کلاینت‌ها از HTTPS استفاده کنید.
